@@ -7,7 +7,7 @@ import { useFieldArray } from "react-hook-form";
 import { Icon } from "src/components/fragments";
 
 import { type SiteQuery, useSites, type ValidSiteTypeEnum } from "src/graphql";
-import { cleanURL } from "src/utils";
+import { cleanURL, compileSiteRegex } from "src/utils";
 
 type Site = NonNullable<SiteQuery["findSite"]>;
 
@@ -92,7 +92,7 @@ const URLInput: FC<URLInputProps> = ({
     const url = rawURL.trim();
     if (url !== rawURL) inputRef.current.value = url;
 
-    const site = sites.find((s) => s.regex && new RegExp(s.regex).test(url));
+    const site = sites.find((s) => compileSiteRegex(s.regex)?.test(url));
 
     if (site && selectedSite?.id !== site.id) {
       setSelectedSite(site);

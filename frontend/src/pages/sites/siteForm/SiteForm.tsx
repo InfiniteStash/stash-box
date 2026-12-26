@@ -12,6 +12,7 @@ import {
   useSiteCategories,
   ValidSiteTypeEnum,
 } from "src/graphql";
+import { compileSiteRegex, hasCaptureGroups, previewURL } from "src/utils";
 import * as yup from "yup";
 import SiteFavicon from "./SiteFavicon";
 
@@ -24,6 +25,7 @@ const schema = yup.object({
   description: yup.string().optional(),
   url: yup.string().optional(),
   regex: yup.string().optional(),
+  testURL: yup.string().optional(),
   valid_types: yup
     .array(yup.string().oneOf(validSites).required())
     .min(1, "At least one site type is required")
@@ -47,12 +49,25 @@ const SiteForm: FC<SiteProps> = ({ site, callback }) => {
     register,
     handleSubmit,
     getValues,
+    watch,
+    resetField,
     formState: { errors },
   } = useForm({
+    defaultValues: { regex: site?.regex ?? "", testURL: "" },
     resolver: yupResolver(schema),
   });
 
   const [favicon, setFavicon] = useState<string | null>(null);
+
+  const pattern = watch("regex");
+  const testURL = watch("testURL")?.trim() ?? "";
+  const regex = compileSiteRegex(pattern);
+  const invalidPattern = !!pattern && !regex;
+  const needsTest =
+    !!regex && pattern !== site?.regex && hasCaptureGroups(regex);
+  const preview = regex && testURL ? previewURL(regex, testURL) : undefined;
+  const testError = preview?.error;
+  const canSave = !invalidPattern && !testError && (!needsTest || !!testURL);
 
   const categories = (
     categoryData?.querySiteCategories.site_categories ?? []
@@ -62,6 +77,7 @@ const SiteForm: FC<SiteProps> = ({ site, callback }) => {
   }));
 
   const onSubmit = (data: SiteFormData) => {
+    if (!canSave) return;
     const callbackData: SiteCreateInput = {
       name: data.name,
       description: data.description,
@@ -76,7 +92,14 @@ const SiteForm: FC<SiteProps> = ({ site, callback }) => {
   };
 
   return (
-    <Form className="SiteForm w-50" onSubmit={handleSubmit(onSubmit)}>
+    <Form
+      className="SiteForm w-50"
+      onSubmit={handleSubmit(onSubmit)}
+      onReset={() => {
+        resetField("regex");
+        resetField("testURL");
+      }}
+    >
       <Form.Group controlId="name" className="mb-3">
         <Form.Label>Name</Form.Label>
         <Form.Control
@@ -112,26 +135,64 @@ const SiteForm: FC<SiteProps> = ({ site, callback }) => {
       <Form.Group controlId="regex" className="mb-3">
         <Form.Label>Regular Expression</Form.Label>
         <Form.Control
-          placeholder=""
+          isInvalid={invalidPattern}
+          aria-invalid={invalidPattern}
           defaultValue={site?.regex ?? ""}
+          aria-describedby="regex-help regex-error"
           {...register("regex")}
         />
-        <Form.Text>
-          An optional regular expression that will be used to clean links and
-          autofill the Site selection with this Site. Must contain a capture
-          group of the portion of the URL that will be kept.
+        {invalidPattern && (
+          <Form.Control.Feedback type="invalid" id="regex-error">
+            Enter a valid JavaScript regular expression.
+          </Form.Control.Feedback>
+        )}
+        <Form.Text id="regex-help">
+          Matches automatically select this site. Capture groups are joined to
+          form the cleaned URL. Use <code>(?:...)</code> to group text without
+          capturing it. With no captures, the URL stays unchanged.
           <br />
-          Example:
-          <br />
-          This regexp{" "}
-          <code>(https?:\/\/(?:www\.)?(?:(.*)\.)?example\.org\/?[^?#]+)</code>
-          <br />
-          will match this string{" "}
-          <code>http://example.org/foo/bar?id=69#top</code>
-          <br />
-          and will clean it into <code>http://example.org/foo/bar</code>
+          For example, <code>^(https?://(?:www\.)?example\.org/[^?#]+)</code>{" "}
+          removes the query and fragment.
         </Form.Text>
       </Form.Group>
+
+      {pattern && (
+        <Form.Group controlId="testURL" className="mb-3">
+          <Form.Label>Test URL</Form.Label>
+          <Form.Control
+            placeholder="https://example.org/page?id=123"
+            autoComplete="off"
+            isInvalid={!!testError}
+            aria-describedby="test-result"
+            aria-required={needsTest}
+            aria-invalid={!!testError}
+            {...register("testURL")}
+          />
+          <div id="test-result" aria-live="polite" className="text-break">
+            {testError && (
+              <div className="invalid-feedback d-block">{testError}</div>
+            )}
+            {needsTest && !testURL && (
+              <Form.Text>
+                Test a matching URL before saving this cleaning rule.
+              </Form.Text>
+            )}
+            {preview && !testError && preview.output === undefined && (
+              <Form.Text>Site matched. The URL stays unchanged.</Form.Text>
+            )}
+            {preview?.output !== undefined && (
+              <div>
+                Cleaned URL <code>{preview.output || "(empty)"}</code>
+              </div>
+            )}
+            {preview?.secondOutput !== undefined && (
+              <div>
+                Second pass <code>{preview.secondOutput || "(empty)"}</code>
+              </div>
+            )}
+          </div>
+        </Form.Group>
+      )}
 
       <Form.Group className="mb-3">
         <Form.Label>Valid link targets</Form.Label>
@@ -211,7 +272,7 @@ const SiteForm: FC<SiteProps> = ({ site, callback }) => {
       />
 
       <Form.Group className="d-flex mb-3">
-        <Button type="submit" className="col-2">
+        <Button type="submit" className="col-2" disabled={!canSave}>
           Save
         </Button>
         <Button type="reset" className="ms-auto me-2">

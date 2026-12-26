@@ -15,7 +15,7 @@ import {
 import type { InitialPerformer } from "src/pages/performers/performerForm";
 import type { InitialScene } from "src/pages/scenes/sceneForm";
 
-import { cleanURL } from "src/utils";
+import { cleanURL, compileSiteRegex } from "src/utils";
 
 type DraftData = NonNullable<DraftQuery["findDraft"]>["data"];
 type SceneDraft = DraftData & { __typename: "SceneDraft" };
@@ -78,7 +78,7 @@ const parseUrls = (
     const matchedSite = sites.find((site) => {
       if (!site.valid_types.includes(type) || !site.regex) return false;
 
-      return Boolean(url.match(site.regex));
+      return compileSiteRegex(site.regex)?.test(url);
     });
 
     if (matchedSite)

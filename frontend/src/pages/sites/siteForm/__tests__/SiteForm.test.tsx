@@ -49,6 +49,10 @@ describe("SiteForm", () => {
         screen.getByLabelText("Regular Expression"),
         "(https?://example\\.org/.*)",
       );
+      await user.type(
+        screen.getByLabelText("Test URL"),
+        "https://example.org/test",
+      );
       await selectType(user, "Scene");
 
       await user.click(screen.getByRole("button", { name: "Save" }));
@@ -121,11 +125,11 @@ describe("SiteForm", () => {
       const { user } = render(<SiteForm site={baseSite} callback={callback} />);
       const regex = screen.getByLabelText("Regular Expression");
       await user.clear(regex);
-      await user.type(regex, "(new-regex)");
+      await user.type(regex, "https://(?:www\\.)?example\\.org/");
       await user.click(screen.getByRole("button", { name: "Save" }));
       await waitFor(() => expect(callback).toHaveBeenCalledTimes(1));
       expect(callback).toHaveBeenCalledWith(
-        expect.objectContaining({ regex: "(new-regex)" }),
+        expect.objectContaining({ regex: "https://(?:www\\.)?example\\.org/" }),
       );
     });
 
@@ -162,6 +166,79 @@ describe("SiteForm", () => {
   });
 
   describe("validation", () => {
+    it("blocks invalid syntax and allows removing a pattern", async () => {
+      const callback = vi.fn();
+      const { user } = render(<SiteForm site={baseSite} callback={callback} />);
+      const regex = screen.getByLabelText("Regular Expression");
+      const save = screen.getByRole("button", { name: "Save" });
+      await user.type(regex, "(");
+      expect(
+        screen.getByText(/valid JavaScript regular expression/),
+      ).toBeInTheDocument();
+      expect(save).toBeDisabled();
+      await user.clear(regex);
+      expect(screen.queryByLabelText("Test URL")).not.toBeInTheDocument();
+      await user.click(save);
+      await waitFor(() =>
+        expect(callback).toHaveBeenCalledWith(
+          expect.objectContaining({ regex: "" }),
+        ),
+      );
+    });
+
+    it("previews both passes and saves only the corrected rule", async () => {
+      const callback = vi.fn();
+      const { user } = render(<SiteForm site={baseSite} callback={callback} />);
+      const regex = screen.getByLabelText("Regular Expression");
+      const save = screen.getByRole("button", { name: "Save" });
+      const pattern = "(https://example.org/(studio|performers)/.+)";
+      await user.clear(regex);
+      await user.paste(pattern);
+      expect(save).toBeDisabled();
+      const sample = screen.getByLabelText("Test URL");
+      await user.type(sample, "https://elsewhere.org/foo");
+      expect(screen.getByText(/does not match/)).toBeInTheDocument();
+      expect(save).toBeDisabled();
+      const url = "https://example.org/studio/123";
+      await user.clear(sample);
+      await user.paste(url);
+      expect(screen.getByText(`${url}studio`)).toBeInTheDocument();
+      expect(screen.getByText(`${url}studiostudio`)).toBeInTheDocument();
+      expect(save).toBeDisabled();
+      await user.click(save);
+      expect(callback).not.toHaveBeenCalled();
+
+      const fixed = pattern.replace("(studio", "(?:studio");
+      await user.clear(regex);
+      await user.paste(fixed);
+      expect(screen.getByText(url)).toBeInTheDocument();
+      expect(screen.queryByText(/Second pass/)).not.toBeInTheDocument();
+      await user.click(save);
+      await waitFor(() => expect(callback).toHaveBeenCalledTimes(1));
+      expect(callback.mock.calls[0][0].regex).toBe(fixed);
+      expect(callback.mock.calls[0][0]).not.toHaveProperty("testURL");
+    });
+
+    it("resets the preview and restores the saved pattern", async () => {
+      const callback = vi.fn();
+      const { user } = render(<SiteForm site={baseSite} callback={callback} />);
+      const regex = screen.getByLabelText("Regular Expression");
+      await user.type(
+        screen.getByLabelText("Test URL"),
+        "https://example.org/test",
+      );
+      await user.type(regex, "(");
+      await user.click(screen.getByRole("button", { name: "Reset" }));
+      expect(regex).toHaveValue(baseSite.regex);
+      expect(screen.getByLabelText("Test URL")).toHaveValue("");
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() =>
+        expect(callback).toHaveBeenCalledWith(
+          expect.objectContaining({ regex: baseSite.regex }),
+        ),
+      );
+    });
+
     it("requires name", async () => {
       const callback = vi.fn();
       const { user } = render(<SiteForm callback={callback} />);
